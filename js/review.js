@@ -665,21 +665,26 @@
             <div class="review-status-options" style="display:flex; gap:12px; flex-wrap:wrap;">
               <label class="review-radio-label" style="display:flex; align-items:center; gap:8px; padding:8px 16px; background:#FFFFFF; border:2px solid ${currentStatus === 'OK' ? '#10B981' : 'var(--color-border)'}; border-radius:6px; cursor:pointer; min-height:48px;">
                 <input type="radio" name="radReviewStatus" id="radStatusOK" value="OK" ${currentStatus === 'OK' ? 'checked' : ''} style="width:20px; height:20px; accent-color:#10B981;" />
-                <span style="font-weight:700; color:#166534; font-size:0.95rem;">承認 (OK)</span>
+                <span style="font-weight:700; color:#166534; font-size:0.95rem;">事情考慮 (OK)</span>
               </label>
 
               <label class="review-radio-label" style="display:flex; align-items:center; gap:8px; padding:8px 16px; background:#FFFFFF; border:2px solid ${currentStatus === 'NG' ? '#EF4444' : 'var(--color-border)'}; border-radius:6px; cursor:pointer; min-height:48px;">
                 <input type="radio" name="radReviewStatus" id="radStatusNG" value="NG" ${currentStatus === 'NG' ? 'checked' : ''} style="width:20px; height:20px; accent-color:#EF4444;" />
-                <span style="font-weight:700; color:#991B1B; font-size:0.95rem;">差戻し (NG)</span>
+                <span style="font-weight:700; color:#991B1B; font-size:0.95rem;">要注意・重点指導 (NG)</span>
               </label>
             </div>
+          </div>
+
+          <div style="margin-bottom:14px; padding:10px 12px; background:#FFFFFF; border:1px solid var(--color-border); border-radius:6px; font-size:0.85rem; line-height:1.6; color:var(--color-text-main);">
+            <div><strong style="color:#166534;">OK：</strong>発生状況を考慮するとやむを得ないと判断できるもの。</div>
+            <div><strong style="color:#991B1B;">NG：</strong>重大なクレームにつながるおそれがある、または重点的な指導が必要なミス。</div>
           </div>
 
           <div style="margin-bottom:14px;">
             <label for="txtReviewComment" style="display:block; font-size:0.9rem; font-weight:600; margin-bottom:4px; color:var(--color-text-main);">
               レビューコメント <span id="lblCommentRequiredNotice" class="required-asterisk" style="${currentStatus === 'NG' ? 'display:inline;' : 'display:none;'}">*</span>
             </label>
-            <textarea id="txtReviewComment" rows="3" class="form-control" placeholder="判定理由や指示を入力" style="width:100%; box-sizing:border-box; font-size:0.95rem; line-height:1.4; padding:8px 12px; border:1px solid var(--color-border); border-radius:4px;">${escapeHtml(currentComment)}</textarea>
+            <textarea id="txtReviewComment" rows="3" class="form-control" placeholder="判定理由や指導上の注意点を入力" style="width:100%; box-sizing:border-box; font-size:0.95rem; line-height:1.4; padding:8px 12px; border:1px solid var(--color-border); border-radius:4px;">${escapeHtml(currentComment)}</textarea>
             <div id="reviewCommentError" style="display:none; color:#DC2626; font-size:0.85rem; font-weight:600; margin-top:4px;">
               NG判定時はレビューコメントの入力が必須です。
             </div>
