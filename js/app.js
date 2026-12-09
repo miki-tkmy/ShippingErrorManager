@@ -134,7 +134,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       btnToggleAdminLogin.style.display = isPasswordChangeRequiredMode ? 'none' : '';
       btnToggleAdminLogin.textContent = isAdminLoginMode
         ? '一般社員の簡易利用はこちら'
-        : '管理者・審査担当者はこちら';
+        : 'エリア長はこちら';
     }
     if (btnLoginSubmit) {
       btnLoginSubmit.textContent = isPasswordChangeRequiredMode
@@ -481,6 +481,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const emptySettingsLooseItemCreators = document.getElementById('emptySettingsLooseItemCreators');
   const listSettingsLooseItemCreators = document.getElementById('listSettingsLooseItemCreators');
 
+  let settingsStaffLoadSeq = 0;
   let currentBaseLiftOperators = [];
   let currentBaseLooseItemCreators = [];
   let currentBasePartners = [];
@@ -670,6 +671,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Clear Base-scoped dropdowns and Settings UI on user switch / logout / error
   function clearBaseStaffDropdownsAndSettingsUI() {
+    settingsStaffLoadSeq += 1;
+    setSettingsStaffLoading(false);
     currentBaseLiftOperators = [];
     currentBaseLooseItemCreators = [];
     currentBasePartners = [];
@@ -3839,8 +3842,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         editBtn.disabled = true;
         try {
           const updatedRes = await roleConfig.updatePartner(staffCode, newPartnerCode);
-          await populateBaseStaffDropdowns(true);
-          renderSettingsStaffLists(currentBaseLiftOperators, currentBaseLooseItemCreators);
+          await loadSettingsView(true);
           const updatedEntity = updatedRes && (updatedRes[roleConfig.entityKey] || updatedRes.updated);
           const newPartnerName = (updatedEntity && updatedEntity.partnerName)
             || (currentBasePartners.find(p => p.partnerCode === newPartnerCode)?.partnerName)
@@ -3936,8 +3938,37 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
+  function setSettingsStaffLoading(loading) {
+    const lists = [
+      [document.getElementById('loadingSettingsLiftOperators'), listSettingsLiftOperators, emptySettingsLiftOperators, lblSettingsLiftOperatorCount],
+      [document.getElementById('loadingSettingsLooseItemCreators'), listSettingsLooseItemCreators, emptySettingsLooseItemCreators, lblSettingsLooseItemCreatorCount]
+    ];
+    lists.forEach(([indicator, list, empty, count]) => {
+      if (indicator) indicator.style.display = loading ? 'flex' : 'none';
+      if (list) {
+        list.style.display = loading ? 'none' : '';
+        list.setAttribute('aria-busy', String(loading));
+      }
+      if (loading) {
+        if (empty) empty.style.display = 'none';
+        if (count) count.textContent = '読込中';
+      }
+    });
+  }
+
+  function renderSettingsStaffUnavailable() {
+    renderSettingsStaffLists([], []);
+    if (emptySettingsLiftOperators) emptySettingsLiftOperators.style.display = 'none';
+    if (emptySettingsLooseItemCreators) emptySettingsLooseItemCreators.style.display = 'none';
+    if (lblSettingsLiftOperatorCount) lblSettingsLiftOperatorCount.textContent = '—';
+    if (lblSettingsLooseItemCreatorCount) lblSettingsLooseItemCreatorCount.textContent = '—';
+  }
+
   async function loadSettingsView(forceRefresh = false) {
+    const loadSeq = ++settingsStaffLoadSeq;
+    const accessContext = currentAccessContext;
     const currentBaseCode = resolveEffectiveBaseCode();
+    const isCurrent = () => loadSeq === settingsStaffLoadSeq && accessContext === currentAccessContext && currentBaseCode === resolveEffectiveBaseCode();
     const currentBaseName = (currentAccessContext && currentAccessContext.baseName)
       || (formState && formState.currentEmployee && formState.currentEmployee.baseName)
       || '';
@@ -3958,7 +3989,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         settingsBaseErrorBanner.style.display = 'block';
       }
       populateSettingsPartnerSelects([], { baseUnassigned: true });
-      renderSettingsStaffLists([], []);
+      renderSettingsStaffUnavailable();
+      setSettingsStaffLoading(false);
       return;
     }
 
@@ -3967,16 +3999,22 @@ document.addEventListener('DOMContentLoaded', async () => {
       settingsBaseErrorBanner.textContent = '';
     }
 
-    const result = await populateBaseStaffDropdowns(Boolean(forceRefresh));
-    if (result && result.error) {
+    setSettingsStaffLoading(true);
+    try {
+      const result = await populateBaseStaffDropdowns(Boolean(forceRefresh));
+      if (!isCurrent()) return;
+      if (result && result.error) throw result.error;
+      renderSettingsStaffLists(currentBaseLiftOperators, currentBaseLooseItemCreators);
+    } catch (err) {
+      if (!isCurrent()) return;
       if (settingsBaseErrorBanner) {
-        settingsBaseErrorBanner.textContent = result.error.message || '担当者一覧の取得に失敗しました。';
+        settingsBaseErrorBanner.textContent = (err && err.message) || '担当者一覧の取得に失敗しました。';
         settingsBaseErrorBanner.style.display = 'block';
       }
-      renderSettingsStaffLists([], []);
-      return;
+      renderSettingsStaffUnavailable();
+    } finally {
+      if (loadSeq === settingsStaffLoadSeq) setSettingsStaffLoading(false);
     }
-    renderSettingsStaffLists(currentBaseLiftOperators, currentBaseLooseItemCreators);
   }
 
   async function handleAddLiftOperator() {
@@ -4013,8 +4051,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (txtNewLiftOperatorName) {
         txtNewLiftOperatorName.value = '';
       }
-      await populateBaseStaffDropdowns(true);
-      renderSettingsStaffLists(currentBaseLiftOperators, currentBaseLooseItemCreators);
+      await loadSettingsView(true);
       const partnerName = (createdRes && createdRes.liftOperator && createdRes.liftOperator.partnerName)
         || (currentBasePartners.find(p => p.partnerCode === selectedPartnerCode)?.partnerName)
         || '';
@@ -4070,8 +4107,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (txtNewLooseItemCreatorName) {
         txtNewLooseItemCreatorName.value = '';
       }
-      await populateBaseStaffDropdowns(true);
-      renderSettingsStaffLists(currentBaseLiftOperators, currentBaseLooseItemCreators);
+      await loadSettingsView(true);
       const partnerName = (createdRes && createdRes.looseItemCreator && createdRes.looseItemCreator.partnerName)
         || (currentBasePartners.find(p => p.partnerCode === selectedPartnerCode)?.partnerName)
         || '';
@@ -4334,6 +4370,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (viewReviewSection) viewReviewSection.style.display = viewName === 'review' ? 'block' : 'none';
     if (viewAnalyticsSection) viewAnalyticsSection.style.display = viewName === 'analytics' ? 'block' : 'none';
     if (viewSettingsSection) viewSettingsSection.style.display = viewName === 'settings' ? 'block' : 'none';
+    if (viewName !== 'settings') {
+      settingsStaffLoadSeq += 1;
+      setSettingsStaffLoading(false);
+    }
 
     if (viewName === 'record') {
       ensureNewRecordDefaultLoadingDate();

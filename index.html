@@ -816,6 +816,9 @@
           </div>
 
           <div class="settings-list-header">登録済みリフトマン一覧</div>
+          <div id="loadingSettingsLiftOperators" class="settings-empty-state" role="status" style="display: none; align-items: center; justify-content: center; gap: 6px;">
+            <span class="inline-spinner" aria-hidden="true"></span> リフトマン名簿を読み込み中...
+          </div>
           <div id="emptySettingsLiftOperators" class="settings-empty-state">
             登録されたリフトマンはありません。上の入力欄から追加してください。
           </div>
@@ -853,6 +856,9 @@
           </div>
 
           <div class="settings-list-header">登録済みバラ作成担当者一覧</div>
+          <div id="loadingSettingsLooseItemCreators" class="settings-empty-state" role="status" style="display: none; align-items: center; justify-content: center; gap: 6px;">
+            <span class="inline-spinner" aria-hidden="true"></span> バラ作成担当者名簿を読み込み中...
+          </div>
           <div id="emptySettingsLooseItemCreators" class="settings-empty-state">
             登録されたバラ作成担当者はありません。上の入力欄から追加してください。
           </div>
@@ -983,7 +989,7 @@
           </div>
           <div style="text-align: right; margin-top: 2px; margin-bottom: 4px;">
             <button type="button" id="btnToggleAdminLogin" class="btn-link" style="background: none; border: none; color: var(--color-primary); cursor: pointer; font-size: 0.825rem; text-decoration: underline; padding: 4px 0;">
-              管理者・審査担当者はこちら
+              エリア長はこちら
             </button>
           </div>
         </div>
@@ -1049,6 +1055,6 @@
   <script src="js/shipment-check-form.js?v=20261119b"></script>
   <script src="js/review.js?v=20261126a"></script>
   <script src="js/analytics.js?v=20261109a"></script>
-  <script src="js/app.js?v=20261120b"></script>
+  <script src="js/app.js?v=20261209a"></script>
 </body>
 </html>
