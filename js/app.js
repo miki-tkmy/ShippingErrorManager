@@ -212,6 +212,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
+  function finishStartupLoading() {
+    window.shippingStartupLoader?.finish();
+    // The login dialog may have been opened while inert. Restore keyboard focus now.
+    if (loginModal && loginModal.classList.contains('open')) {
+      const target = isPasswordChangeRequiredMode ? txtLoginNewPassword
+        : (isAdminLoginMode && txtLoginEmpNo?.value ? txtLoginPassword : txtLoginEmpNo);
+      if (target && typeof target.focus === 'function') target.focus();
+    }
+  }
+
   async function applyAccessContext(ctx) {
     currentAccessContext = ctx;
     window.__CURRENT_ACCESS_CONTEXT__ = ctx;
@@ -294,11 +304,18 @@ document.addEventListener('DOMContentLoaded', async () => {
       ensureNewRecordDefaultLoadingDate();
     }
 
-    // 4. Background prefetch form options & populate Base-scoped dropdowns (single shared RPC)
-    if (masterClient && typeof masterClient.loadFormOptions === 'function') {
-      masterClient.loadFormOptions(false).catch(() => { });
+    // 4. Keep startup blocked until the authenticated Base and roster are resolved.
+    window.shippingStartupLoader?.stage('担当者名簿を読み込み中...', 'リフトマン・バラ作成担当者・協力会社の情報を取得しています。');
+    const formOptions = (masterClient && typeof masterClient.loadFormOptions === 'function')
+      ? masterClient.loadFormOptions(false).catch(() => null)
+      : Promise.resolve(null);
+    const [staffResult] = await Promise.all([populateBaseStaffDropdowns(false), formOptions]);
+    // A Base-less account is a valid authenticated state, not a communication failure.
+    if (staffResult && staffResult.error) {
+      showMasterError('担当者名簿の取得に失敗しました。再読み込みしてください。');
+      return false;
     }
-    await populateBaseStaffDropdowns(false);
+    return true;
   }
 
   // 4. Session Validation & Restore (SIMPLE_EMPLOYEE_LOGIN & Auto-login)
@@ -328,8 +345,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           window.__CURRENT_ACCESS_CONTEXT__ = ctx;
           hideLoginModal();
           switchView('record');
-          await applyAccessContext(ctx);
-          return true;
+          return await applyAccessContext(ctx);
         } else {
           throw new Error('Access context missing empNo');
         }
@@ -360,8 +376,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           window.__CURRENT_ACCESS_CONTEXT__ = ctx;
           hideLoginModal();
           switchView('record');
-          await applyAccessContext(ctx);
-          return true;
+          return await applyAccessContext(ctx);
         } else {
           throw new Error('Access context missing empNo');
         }
@@ -1750,8 +1765,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Expose to window for automated testing
   window.__SHIPPING_ERROR_FORM_STATE__ = formState;
 
-  // Initialize
-  initEmployee();
+  // Employee initialization is awaited with session restore at the end of startup.
 
 
   // ============================================================================
@@ -4651,6 +4665,8 @@ document.addEventListener('DOMContentLoaded', async () => {
           : (isAdminLoginMode ? '認証中...' : '確認中...');
       }
 
+      let startupStarted = false;
+      let startupFailed = false;
       try {
         let ctx = null;
         if (isPasswordChangeRequiredMode) {
@@ -4675,6 +4691,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
 
         if (ctx && ctx.empNo) {
+          startupStarted = true;
+          window.shippingStartupLoader?.begin('アプリを読み込み中...', '社員情報と所属Baseを確認しています。');
           currentAccessContext = ctx;
           window.__CURRENT_ACCESS_CONTEXT__ = ctx;
           hideLoginModal();
@@ -4682,7 +4700,10 @@ document.addEventListener('DOMContentLoaded', async () => {
             closeEmployeeModal();
           }
           switchView('record');
-          await applyAccessContext(ctx);
+          if (!(await applyAccessContext(ctx))) {
+            startupFailed = true;
+            window.shippingStartupLoader?.fail('担当者名簿を取得できませんでした。接続状況を確認し、再読み込みしてください。');
+          }
         } else {
           throw new Error('Access context resolution failed');
         }
@@ -4706,6 +4727,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
         showLoginModal(msg, isAdminLoginMode, isPasswordChangeRequiredMode, 'error');
       } finally {
+        if (startupStarted && !startupFailed) finishStartupLoading();
         if (btnLoginSubmit) {
           btnLoginSubmit.disabled = false;
           btnLoginSubmit.textContent = isPasswordChangeRequiredMode
@@ -6197,7 +6219,18 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   // 5. Initialize Authentication & Session Restore (BROWSER_INTEGRATION_PHASE_1)
-  await initAuthSession();
+  try {
+    await initEmployee();
+    const authenticated = await initAuthSession();
+    if (authenticated || (loginModal && loginModal.classList.contains('open'))) {
+      finishStartupLoading();
+    } else {
+      window.shippingStartupLoader?.fail('社員情報または担当者名簿を取得できませんでした。接続状況を確認し、再読み込みしてください。');
+    }
+  } catch (err) {
+    console.error('Application startup failed:', err);
+    window.shippingStartupLoader?.fail('アプリを初期化できませんでした。再読み込みしてください。');
+  }
 
 });
 

@@ -16,9 +16,19 @@
   <link rel="stylesheet" href="assets/css/components.css?v=20261120a">
 </head>
 <body>
+  <!-- Startup-only loading overlay. Independent of save/edit operation loader. -->
+  <div id="startupLoader" class="blocking-loader-overlay" role="status" aria-live="polite" style="display: flex; z-index: 10200; -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); touch-action: none;">
+    <div class="blocking-loader-box">
+      <div id="startupSpinner" class="blocking-spinner" aria-hidden="true"></div>
+      <div id="startupLoaderTitle" class="blocking-text" style="font-weight: 700;">アプリを読み込み中...</div>
+      <div id="startupLoaderDetail" class="blocking-subtext">社員情報と所属Baseを確認しています。</div>
+      <button type="button" id="btnStartupRetry" class="btn btn-secondary" style="display: none;">再読み込み</button>
+      <noscript>JavaScriptを有効にしてページを再読み込みしてください。</noscript>
+    </div>
+  </div>
   <!-- Top Indeterminate Progress Bar (FRONTEND-001) -->
   <div id="globalProgressBar" class="progress-bar-indeterminate" style="display: none;"></div>
-  <header class="app-header">
+  <header class="app-header" inert>
     <div class="header-main-row">
       <div class="header-title-container">
         <h1 class="app-title">出荷積み間違い管理</h1>
@@ -45,7 +55,7 @@
     </div>
   </header>
 
-  <main class="app-container" id="mainContent">
+  <main class="app-container" id="mainContent" inert aria-busy="true">
     <!-- Master Error Notification Banner -->
     <div class="error-banner" id="masterErrorBanner" role="alert">
       <span class="error-banner-text" id="masterErrorMessage">マスタ接続エラーが発生しました</span>
@@ -1037,6 +1047,68 @@
   <!-- Accessible Modal Container (FRONTEND-001) -->
   <div id="globalModalContainer" class="modal-overlay" style="display: none;" role="dialog" aria-modal="true"></div>
 
+  <script>
+  (function () {
+    'use strict';
+    const overlay = document.getElementById('startupLoader');
+    const spinner = document.getElementById('startupSpinner');
+    const title = document.getElementById('startupLoaderTitle');
+    const detail = document.getElementById('startupLoaderDetail');
+    const retry = document.getElementById('btnStartupRetry');
+    const main = document.getElementById('mainContent');
+    const targets = [document.querySelector('.app-header'), main, document.getElementById('loginModal')].filter(Boolean);
+    let timer = null;
+    let state = 'idle';
+    function clearTimer() {
+      if (timer !== null) { clearTimeout(timer); timer = null; }
+    }
+    function setBusy(busy) {
+      targets.forEach(el => busy ? el.setAttribute('inert', '') : el.removeAttribute('inert'));
+      if (main) main.setAttribute('aria-busy', String(busy));
+    }
+    function stage(message, subMessage) {
+      if (state !== 'loading') return;
+      title.textContent = message;
+      detail.textContent = subMessage;
+    }
+    function begin(message, subMessage) {
+      clearTimer();
+      state = 'loading';
+      setBusy(true);
+      overlay.style.display = 'flex';
+      spinner.style.display = '';
+      retry.style.display = 'none';
+      stage(message || 'アプリを読み込み中...', subMessage || '社員情報と所属Baseを確認しています。');
+      timer = setTimeout(function () {
+        if (state !== 'loading') return;
+        detail.textContent = '通信に時間がかかっています。接続状況を確認し、必要に応じて再読み込みしてください。';
+        retry.style.display = '';
+      }, 30000);
+    }
+    function finish() {
+      clearTimer();
+      state = 'idle';
+      overlay.style.display = 'none';
+      retry.style.display = 'none';
+      setBusy(false);
+    }
+    function fail(message) {
+      clearTimer();
+      state = 'error';
+      setBusy(true);
+      overlay.style.display = 'flex';
+      spinner.style.display = 'none';
+      title.textContent = '読み込みに失敗しました';
+      detail.textContent = message || '接続状況を確認し、再読み込みしてください。';
+      retry.style.display = '';
+      retry.focus();
+    }
+    retry.addEventListener('click', function () { window.location.reload(); });
+    window.shippingStartupLoader = { begin, stage, finish, fail };
+    begin();
+  })();
+  </script>
+
   <!-- Client Foundation Scripts -->
   <script src="js/config.js?v=20261109a"></script>
   <script src="js/lucide-icons.js?v=20261109a"></script>
@@ -1055,6 +1127,6 @@
   <script src="js/shipment-check-form.js?v=20261119b"></script>
   <script src="js/review.js?v=20261126a"></script>
   <script src="js/analytics.js?v=20261109a"></script>
-  <script src="js/app.js?v=20261209a"></script>
+  <script src="js/app.js?v=20261210a"></script>
 </body>
 </html>
