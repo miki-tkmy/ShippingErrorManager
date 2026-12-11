@@ -113,7 +113,9 @@
       'shipment.review',
       'shipment.savedraft',
       'shipment.complete',
-      'shipment.update'
+      'shipment.update',
+      'authz.settemporarybase',
+      'authz.cleartemporarybase'
     ];
     for (var m = 0; m < explicitMutations.length; m++) {
       if (act === explicitMutations[m]) {

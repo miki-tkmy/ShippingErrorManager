@@ -519,6 +519,8 @@ class MasterApiClient {
       return this.inFlightBaseStaffPromise;
     }
 
+    const currentSeq = ++this.loadSeq;
+    const reqContextSig = currentSig;
     this.inFlightBaseStaffBaseCode = normReqBase;
     this.inFlightBaseStaffPromise = (async () => {
       try {
@@ -529,6 +531,10 @@ class MasterApiClient {
         if (shipmentClient && typeof shipmentClient.listBaseStaff === 'function') {
           try {
             const res = await shipmentClient.listBaseStaff();
+            // Discard stale async response if cache was cleared or context changed while in-flight
+            if (currentSeq !== this.loadSeq || this._resolveCurrentContextSignature() !== reqContextSig) {
+              throw new Error('セッションまたは所属Baseが変更されたため、古い担当者一覧を破棄しました。');
+            }
             const payload = (res && res.payload) ? res.payload : res;
             if (payload && typeof payload === 'object') {
               const resolvedBaseCode = String(payload.baseCode || baseCode || '').trim();
@@ -591,6 +597,7 @@ class MasterApiClient {
               this.baseStaffCachedAt = Date.now();
               this.cachedBaseStaffBaseCode = resolvedBaseCode;
               this.cachedBaseStaffBaseName = String(payload.baseName || '').trim();
+              this.cachedContextSignature = this._resolveCurrentContextSignature();
               return {
                 baseCode: resolvedBaseCode,
                 baseName: this.cachedBaseStaffBaseName,
@@ -618,6 +625,9 @@ class MasterApiClient {
           this.getLiftOperators({ baseCode, forceRefresh }),
           this.getLooseItemCreators({ baseCode, forceRefresh })
         ]);
+        if (currentSeq !== this.loadSeq || this._resolveCurrentContextSignature() !== reqContextSig) {
+          throw new Error('セッションまたは所属Baseが変更されたため、古い担当者一覧を破棄しました。');
+        }
         const basePartners = Array.isArray(this.cachedBasePartners) && this.cachedBasePartners.length > 0
           ? this.cachedBasePartners.filter(p => !baseCode || p.baseCode === baseCode)
           : (Array.isArray(this.cachedPartners)
@@ -625,6 +635,7 @@ class MasterApiClient {
             : []);
         this.baseStaffCachedAt = Date.now();
         this.cachedBaseStaffBaseCode = normReqBase;
+        this.cachedContextSignature = reqContextSig;
         return {
           baseCode,
           baseName: '',
@@ -634,8 +645,10 @@ class MasterApiClient {
           looseItemCreators
         };
       } finally {
-        this.inFlightBaseStaffPromise = null;
-        this.inFlightBaseStaffBaseCode = '';
+        if (currentSeq === this.loadSeq) {
+          this.inFlightBaseStaffPromise = null;
+          this.inFlightBaseStaffBaseCode = '';
+        }
       }
     })();
 

@@ -381,7 +381,11 @@ class ShipmentCheckFormState {
       empName: String(employee.empName).trim(),
       baseCode: String(employee.baseCode || '').trim(),
       baseName: String(employee.baseName || '').trim(),
-      areaName: String(employee.areaName || '').trim()
+      areaName: String(employee.areaName || '').trim(),
+      originalBaseCode: String(employee.originalBaseCode !== undefined ? employee.originalBaseCode : (employee.baseCode || '')).trim(),
+      originalBaseName: String(employee.originalBaseName !== undefined ? employee.originalBaseName : (employee.baseName || '')).trim(),
+      originalAreaName: String(employee.originalAreaName !== undefined ? employee.originalAreaName : (employee.areaName || '')).trim(),
+      isTemporaryBase: Boolean(employee.isTemporaryBase)
     };
 
     // TASK-005: Incompatible Lift Operator & Loose Item Creator reset check on employee/Base switch

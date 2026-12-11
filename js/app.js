@@ -291,13 +291,21 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     // 3. Reflect Authenticated Operator to Form State (Section 9: Safe fallback)
+    // Preserve master original affiliation separately from temporary working Base
     if (formState) {
+      const origBaseCode = ctx.originalBaseCode !== undefined ? ctx.originalBaseCode : (ctx.baseId || ctx.baseCode || '');
+      const origBaseName = ctx.originalBaseName !== undefined ? ctx.originalBaseName : (ctx.baseName || '');
+      const origAreaName = ctx.originalAreaName !== undefined ? ctx.originalAreaName : (ctx.areaName || '');
       const emp = {
         empNo: ctx.empNo,
         empName: displayName || ctx.empNo || '氏名未登録',
         baseName: ctx.baseName || '',
         areaName: ctx.areaName || '',
-        baseCode: ctx.baseId || ctx.baseCode || ''
+        baseCode: ctx.baseId || ctx.baseCode || '',
+        originalBaseCode: origBaseCode || '',
+        originalBaseName: origBaseName || '',
+        originalAreaName: origAreaName || '',
+        isTemporaryBase: Boolean(ctx.isTemporaryBase)
       };
       formState.setEmployee(emp, false);
       updateEmployeeUI({ skipStaffFetch: true });
@@ -436,6 +444,36 @@ document.addEventListener('DOMContentLoaded', async () => {
   const employeeAreaDisplay = document.getElementById('employeeAreaDisplay');
   const btnChangeUser = document.getElementById('btnChangeUser');
   const txtBaseArea = document.getElementById('txtBaseArea');
+  const baseDisplayCard = document.getElementById('baseDisplayCard');
+  const btnChangeBase = document.getElementById('btnChangeBase');
+  const tempBaseNotice = document.getElementById('tempBaseNotice');
+  const tempBaseOriginalText = document.getElementById('tempBaseOriginalText');
+
+  // Temporary Base Selection Modal & Switch Loader DOM Elements
+  const baseSelectModal = document.getElementById('baseSelectModal');
+  const btnCloseBaseModal = document.getElementById('btnCloseBaseModal');
+  const btnCloseBaseModalBottom = document.getElementById('btnCloseBaseModalBottom');
+  const btnRevertOriginalBase = document.getElementById('btnRevertOriginalBase');
+  const baseSearchInput = document.getElementById('baseSearchInput');
+  const baseSelectList = document.getElementById('baseSelectList');
+  const baseModalLoading = document.getElementById('baseModalLoading');
+  const baseModalError = document.getElementById('baseModalError');
+  const baseModalErrorText = document.getElementById('baseModalErrorText');
+  const btnRetryBaseList = document.getElementById('btnRetryBaseList');
+  const baseModalEmpty = document.getElementById('baseModalEmpty');
+  const baseSwitchLoader = document.getElementById('baseSwitchLoader');
+  const baseSwitchSpinner = document.getElementById('baseSwitchSpinner');
+  const baseSwitchLoaderTitle = document.getElementById('baseSwitchLoaderTitle');
+  const baseSwitchLoaderDetail = document.getElementById('baseSwitchLoaderDetail');
+  const baseSwitchErrorActions = document.getElementById('baseSwitchErrorActions');
+  const btnBaseSwitchRetry = document.getElementById('btnBaseSwitchRetry');
+  const btnBaseSwitchRevert = document.getElementById('btnBaseSwitchRevert');
+
+  let cachedAvailableBases = null;
+  let baseModalLoadSeq = 0;
+  let isSwitchingBase = false;
+  let isCheckingBaseExpiry = false;
+  let lastFocusedElementForBaseModal = null;
 
   const numEquipmentTypeCount = document.getElementById('numEquipmentTypeCount');
   const btnDecrementCount = document.getElementById('btnDecrementCount');
@@ -554,18 +592,79 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
+  function formatAreaBaseLabel(areaName, baseName, emptyLabel = '所属未登録') {
+    const cleanArea = String(areaName || '').trim();
+    const cleanBase = String(baseName || '').trim();
+    if (cleanArea && cleanBase) return `${cleanArea} / ${cleanBase}`;
+    if (cleanBase) return cleanBase;
+    if (cleanArea) return cleanArea;
+    return emptyLabel;
+  }
+
+  function updateBaseChangeButtonState() {
+    if (!btnChangeBase) return;
+    const isEditingExisting = formState && (formState.editingMode === 'DRAFT' || formState.editingMode === 'EDIT_COMPLETED');
+    const isAuthenticated = Boolean(currentAccessContext && currentAccessContext.empNo);
+    const shouldDisable = Boolean(isEditingExisting || isSwitchingBase || !isAuthenticated);
+    btnChangeBase.disabled = shouldDisable;
+    btnChangeBase.setAttribute('aria-disabled', String(shouldDisable));
+    if (isEditingExisting) {
+      btnChangeBase.title = '既存データの編集・入力再開中は所属Baseを変更できません';
+    } else {
+      btnChangeBase.removeAttribute('title');
+    }
+  }
+
+  function updateTemporaryBaseDisplayUI() {
+    const ctx = currentAccessContext;
+    const emp = formState ? formState.currentEmployee : null;
+    const isTemp = Boolean((ctx && ctx.isTemporaryBase) || (emp && emp.isTemporaryBase));
+    if (baseDisplayCard) {
+      baseDisplayCard.classList.toggle('is-temporary', isTemp);
+    }
+    if (tempBaseNotice) {
+      if (isTemp) {
+        const origArea = (ctx && ctx.originalAreaName !== undefined ? ctx.originalAreaName : (emp ? emp.originalAreaName : '')) || '';
+        const origBase = (ctx && ctx.originalBaseName !== undefined ? ctx.originalBaseName : (emp ? emp.originalBaseName : '')) || '';
+        const origCode = (ctx && ctx.originalBaseCode !== undefined ? ctx.originalBaseCode : (emp ? emp.originalBaseCode : '')) || '';
+        const origLabel = (origCode || origBase)
+          ? formatAreaBaseLabel(origArea, origBase || origCode, '未設定')
+          : '未設定';
+        if (tempBaseOriginalText) {
+          tempBaseOriginalText.textContent = `本来の所属：${origLabel}`;
+        }
+        tempBaseNotice.style.display = 'block';
+      } else {
+        tempBaseNotice.style.display = 'none';
+        if (tempBaseOriginalText) {
+          tempBaseOriginalText.textContent = '';
+        }
+      }
+    }
+    updateBaseChangeButtonState();
+  }
+
   function updateEmployeeUI(options = {}) {
     if (formState.currentEmployee) {
       const emp = formState.currentEmployee;
+      const ctx = currentAccessContext;
       const displayName = emp.empName || emp.employeeName || emp.empNo || '氏名未登録';
       employeeNameDisplay.textContent = displayName;
-      employeeBaseDisplay.textContent = emp.baseName || 'Base未登録';
-      employeeAreaDisplay.textContent = emp.areaName || 'Area未登録';
-      const baseAreaText = (emp.areaName && emp.baseName)
-        ? `${emp.areaName} / ${emp.baseName}`
-        : (emp.areaName || emp.baseName || '所属未登録');
+      // 担当者欄は本来の所属情報を維持し、一時変更で書き換えない
+      const origBaseName = (ctx && ctx.originalBaseName !== undefined)
+        ? ctx.originalBaseName
+        : (emp.originalBaseName !== undefined ? emp.originalBaseName : emp.baseName);
+      const origAreaName = (ctx && ctx.originalAreaName !== undefined)
+        ? ctx.originalAreaName
+        : (emp.originalAreaName !== undefined ? emp.originalAreaName : emp.areaName);
+      employeeBaseDisplay.textContent = origBaseName || 'Base未登録';
+      employeeAreaDisplay.textContent = origAreaName || 'Area未登録';
+
+      // 所属Base欄は当日の有効な所属Base（一時変更時は変更先）を表示する
+      const baseAreaText = formatAreaBaseLabel(emp.areaName, emp.baseName, '所属未登録');
       txtBaseArea.textContent = baseAreaText;
       employeeCard.style.display = 'flex';
+      updateTemporaryBaseDisplayUI();
       updateLiftOperatorUI();
       if (!options || !options.skipStaffFetch) {
         checkBaseOperatorsAndNotify();
@@ -575,6 +674,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       employeeBaseDisplay.textContent = '---';
       employeeAreaDisplay.textContent = '---';
       txtBaseArea.textContent = '---';
+      updateTemporaryBaseDisplayUI();
     }
   }
 
@@ -634,6 +734,596 @@ document.addEventListener('DOMContentLoaded', async () => {
       employeeList.innerHTML = `<li style="padding: 12px; color: #DC2626;">${escapeHtml(err.message)}</li>`;
     }
   }
+
+  // ============================================================================
+  // 3b. Temporary Base Change Modal, Blur/Spinner Switch, Confirmation & JST Expiry
+  // ============================================================================
+  function getCurrentJstDateStringClient() {
+    const nowMs = (typeof window !== 'undefined' && typeof window.__TEMP_BASE_NOW_MS__ === 'function')
+      ? window.__TEMP_BASE_NOW_MS__()
+      : Date.now();
+    const jstDate = new Date(nowMs + (9 * 60 * 60 * 1000));
+    const y = jstDate.getUTCFullYear();
+    const m = String(jstDate.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(jstDate.getUTCDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  function setBaseSwitchBusyTargets(busy) {
+    const targets = [document.querySelector('.app-header'), document.getElementById('mainContent')].filter(Boolean);
+    targets.forEach(el => {
+      if (busy) {
+        el.setAttribute('inert', '');
+      } else {
+        el.removeAttribute('inert');
+      }
+    });
+    const main = document.getElementById('mainContent');
+    if (main) main.setAttribute('aria-busy', String(Boolean(busy)));
+  }
+
+  let pendingBaseSwitchRetryHandler = null;
+  let pendingBaseSwitchRevertHandler = null;
+
+  function showBaseSwitchOverlay(titleText, detailText) {
+    if (!baseSwitchLoader) return;
+    setBaseSwitchBusyTargets(true);
+    baseSwitchLoader.style.display = 'flex';
+    if (baseSwitchSpinner) baseSwitchSpinner.style.display = '';
+    if (baseSwitchLoaderTitle) baseSwitchLoaderTitle.textContent = titleText || '所属Baseを切り替えています...';
+    if (baseSwitchLoaderDetail) baseSwitchLoaderDetail.textContent = detailText || '変更先の担当者名簿・協力会社を読み込んでいます。';
+    if (baseSwitchErrorActions) baseSwitchErrorActions.style.display = 'none';
+    pendingBaseSwitchRetryHandler = null;
+    pendingBaseSwitchRevertHandler = null;
+  }
+
+  function showBaseSwitchErrorOverlay(message, onRetry, onRevert) {
+    if (!baseSwitchLoader) {
+      showMasterError(message || '所属Baseの切替に失敗しました。');
+      return;
+    }
+    setBaseSwitchBusyTargets(true);
+    baseSwitchLoader.style.display = 'flex';
+    if (baseSwitchSpinner) baseSwitchSpinner.style.display = 'none';
+    if (baseSwitchLoaderTitle) baseSwitchLoaderTitle.textContent = '所属Baseの切替に失敗しました';
+    if (baseSwitchLoaderDetail) baseSwitchLoaderDetail.textContent = message || '通信エラーが発生しました。再試行するか、変更前の状態に戻してください。';
+    pendingBaseSwitchRetryHandler = typeof onRetry === 'function' ? onRetry : null;
+    pendingBaseSwitchRevertHandler = typeof onRevert === 'function' ? onRevert : null;
+    if (baseSwitchErrorActions) baseSwitchErrorActions.style.display = 'flex';
+    if (btnBaseSwitchRetry) btnBaseSwitchRetry.style.display = pendingBaseSwitchRetryHandler ? '' : 'none';
+    if (btnBaseSwitchRevert) btnBaseSwitchRevert.style.display = pendingBaseSwitchRevertHandler ? '' : 'none';
+    if (btnBaseSwitchRetry && pendingBaseSwitchRetryHandler) {
+      btnBaseSwitchRetry.focus();
+    } else if (btnBaseSwitchRevert) {
+      btnBaseSwitchRevert.focus();
+    }
+  }
+
+  function hideBaseSwitchOverlay() {
+    if (!baseSwitchLoader) return;
+    baseSwitchLoader.style.display = 'none';
+    if (baseSwitchErrorActions) baseSwitchErrorActions.style.display = 'none';
+    pendingBaseSwitchRetryHandler = null;
+    pendingBaseSwitchRevertHandler = null;
+    setBaseSwitchBusyTargets(false);
+  }
+
+  if (btnBaseSwitchRetry) {
+    btnBaseSwitchRetry.addEventListener('click', () => {
+      const fn = pendingBaseSwitchRetryHandler;
+      if (fn) fn();
+    });
+  }
+
+  if (btnBaseSwitchRevert) {
+    btnBaseSwitchRevert.addEventListener('click', () => {
+      const fn = pendingBaseSwitchRevertHandler;
+      if (fn) fn();
+    });
+  }
+
+  function hasBaseDependentSelectionsInForm() {
+    if (!formState) return false;
+    const hasLift = Boolean(formState.selectedLiftOperator && (formState.selectedLiftOperator.liftOperatorCode || formState.selectedLiftOperator.liftOperatorName));
+    const hasLooseCreators = Array.isArray(formState.selectedLooseItemCreators) && formState.selectedLooseItemCreators.length > 0;
+    const hasLooseCreatorName = Boolean(formState.looseItemCreatorName && formState.looseItemCreatorName.trim());
+    return hasLift || hasLooseCreators || hasLooseCreatorName;
+  }
+
+  function hasUnsavedRecordInput() {
+    if (!formState) return false;
+    if (hasBaseDependentSelectionsInForm()) return true;
+    if (Array.isArray(formState.attachments) && formState.attachments.length > 0) return true;
+    if (Array.isArray(formState.errorDetails) && formState.errorDetails.some(d => Boolean(d && (d.materialCode || (d.causeDetail && d.causeDetail.trim()) || d.categoryExplicit)))) return true;
+    if (formState.driverName && formState.driverName.trim()) return true;
+    if (formState.carrierName && formState.carrierName.trim()) return true;
+    if (formState.looseItemStatus && formState.looseItemStatus.trim()) return true;
+    if (formState.explicitFlags && formState.explicitFlags.equipmentTypeCount && formState.totalMaterialTypeCount > 0) return true;
+    return false;
+  }
+
+  async function confirmTemporaryBaseChangeWithInput(targetLabel, isRevert) {
+    const title = isRevert ? '本来の所属Baseに戻しますか？' : '所属Baseを一時変更しますか？';
+    const message = [
+      isRevert ? `所属Baseを「${targetLabel}」に戻します。` : `所属Baseを「${targetLabel}」へ一時変更します（本日中のみ有効）。`,
+      '現在のBaseに紐づく選択項目（リフトマン・協力会社・バラ作成担当者）は解除されます。',
+      '入力済みの積込日・機材種総数・積み間違い明細・添付写真/PDFはそのまま保持されます。'
+    ].join('\n');
+
+    if (typeof window !== 'undefined' && window.ModalManager && typeof window.ModalManager.confirm === 'function') {
+      try {
+        return await window.ModalManager.confirm({
+          title,
+          message,
+          confirmLabel: isRevert ? '本来のBaseに戻す' : '変更する',
+          cancelLabel: 'キャンセル'
+        });
+      } catch (e) {}
+    }
+    if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+      return window.confirm(`${title}\n\n${message}`);
+    }
+    return true;
+  }
+
+  function clearBaseDependentCaches() {
+    if (masterClient && typeof masterClient.clearCache === 'function') {
+      masterClient.clearCache();
+    }
+    try {
+      if (typeof shipmentCache !== 'undefined' && shipmentCache) {
+        if (typeof shipmentCache.invalidateAll === 'function') {
+          shipmentCache.invalidateAll();
+        } else if (typeof shipmentCache.invalidateMutations === 'function') {
+          shipmentCache.invalidateMutations();
+        }
+      }
+    } catch (e) {}
+    clearBaseStaffDropdownsAndSettingsUI();
+  }
+
+  function applyTemporaryBaseContextToForm(ctx) {
+    currentAccessContext = ctx;
+    window.__CURRENT_ACCESS_CONTEXT__ = ctx;
+    if (ctx && (!ctx.baseCode || ctx.baseCode === '所属未登録' || ctx.baseCode === 'Base未登録')) {
+      ctx.baseCode = null;
+    }
+
+    if (formState) {
+      const displayName = ctx.employeeName || ctx.empName || ctx.empNo || '氏名未登録';
+      const origBaseCode = ctx.originalBaseCode !== undefined ? ctx.originalBaseCode : (ctx.baseCode || '');
+      const origBaseName = ctx.originalBaseName !== undefined ? ctx.originalBaseName : (ctx.baseName || '');
+      const origAreaName = ctx.originalAreaName !== undefined ? ctx.originalAreaName : (ctx.areaName || '');
+      formState.setEmployee({
+        empNo: ctx.empNo,
+        empName: displayName,
+        baseCode: ctx.baseCode || '',
+        baseName: ctx.baseName || '',
+        areaName: ctx.areaName || '',
+        originalBaseCode: origBaseCode || '',
+        originalBaseName: origBaseName || '',
+        originalAreaName: origAreaName || '',
+        isTemporaryBase: Boolean(ctx.isTemporaryBase)
+      }, false);
+      // Clear any Base-dependent selections safely while preserving photos, PDFs, loadingDate, errorDetails
+      if (typeof formState.clearLiftOperator === 'function') {
+        formState.clearLiftOperator();
+      }
+      if (typeof formState.clearLooseItemCreator === 'function') {
+        formState.clearLooseItemCreator();
+      }
+      updateEmployeeUI({ skipStaffFetch: true });
+      if (typeof syncLooseItemCreatorSelectionUI === 'function') {
+        syncLooseItemCreatorSelectionUI();
+      }
+    }
+  }
+
+  async function executeTemporaryBaseSwitch(targetBaseCode, options = {}) {
+    const isRevert = Boolean(options.isRevert);
+    if (isSwitchingBase) return false;
+    if (!authClient) return false;
+
+    const origPrev = options._originalPrevSnapshot || {
+      prevCtx: currentAccessContext ? Object.assign({}, currentAccessContext) : null,
+      prevLiftOp: formState && formState.selectedLiftOperator ? Object.assign({}, formState.selectedLiftOperator) : null,
+      prevLooseCreators: formState && Array.isArray(formState.selectedLooseItemCreators)
+        ? formState.selectedLooseItemCreators.map(c => Object.assign({}, c))
+        : []
+    };
+    const prevCtx = origPrev.prevCtx;
+    const prevLiftOp = origPrev.prevLiftOp;
+    const prevLooseCreators = origPrev.prevLooseCreators;
+
+    isSwitchingBase = true;
+    updateBaseChangeButtonState();
+    closeBaseSelectModal();
+    showBaseSwitchOverlay(
+      isRevert ? '本来の所属Baseへ戻しています...' : '所属Baseを切り替えています...',
+      '変更先の担当者名簿・協力会社を読み込んでいます。'
+    );
+
+    let serverMutated = false;
+
+    const restorePreviousState = async () => {
+      showBaseSwitchOverlay('変更前の状態へ復帰しています...', 'しばらくお待ちください。');
+      try {
+        if (serverMutated && prevCtx) {
+          if (prevCtx.isTemporaryBase && prevCtx.baseCode && typeof authClient.setTemporaryBase === 'function') {
+            await authClient.setTemporaryBase(prevCtx.baseCode);
+          } else if (!prevCtx.isTemporaryBase && typeof authClient.clearTemporaryBase === 'function') {
+            await authClient.clearTemporaryBase();
+          }
+        }
+        if (prevCtx) {
+          clearBaseDependentCaches();
+          applyTemporaryBaseContextToForm(prevCtx);
+          if (formState && prevLiftOp && typeof formState.setLiftOperator === 'function') {
+            formState.selectedLiftOperator = prevLiftOp;
+            formState.partnerResolutionState = prevLiftOp.partnerCode ? 'resolved' : 'unassigned';
+          }
+          if (formState && prevLooseCreators.length > 0) {
+            formState.selectedLooseItemCreators = prevLooseCreators;
+            if (typeof formState._syncLooseItemCreatorCompatFields === 'function') {
+              formState._syncLooseItemCreatorCompatFields();
+            }
+          }
+          await populateBaseStaffDropdowns(true).catch(() => null);
+          updateEmployeeUI({ skipStaffFetch: true });
+          if (typeof syncLooseItemCreatorSelectionUI === 'function') {
+            syncLooseItemCreatorSelectionUI();
+          }
+        }
+      } catch (revertErr) {
+        console.warn('Temporary base revert warning:', revertErr);
+      } finally {
+        isSwitchingBase = false;
+        hideBaseSwitchOverlay();
+        updateBaseChangeButtonState();
+      }
+    };
+
+    try {
+      const rpcRes = isRevert
+        ? await authClient.clearTemporaryBase()
+        : await authClient.setTemporaryBase(targetBaseCode);
+
+      const updatedCtx = (rpcRes && rpcRes.context) ? rpcRes.context : (await authClient.getAccessContext());
+      if (!updatedCtx || !updatedCtx.empNo) {
+        throw new Error('変更後の所属Base情報を取得できませんでした。');
+      }
+      serverMutated = true;
+
+      // Invalidate old Base caches before applying new Base context
+      clearBaseDependentCaches();
+      applyTemporaryBaseContextToForm(updatedCtx);
+
+      // Load new Base's LiftOperators, LooseItemCreators, and Partners while overlay remains active
+      const staffResult = await populateBaseStaffDropdowns(true);
+      if (staffResult && staffResult.error) {
+        throw staffResult.error;
+      }
+
+      // Refresh form options cache in background for new Base
+      if (masterClient && typeof masterClient.loadFormOptions === 'function') {
+        masterClient.loadFormOptions(true).catch(() => null);
+      }
+
+      // Refresh Settings or List view if currently visible
+      if (viewSettingsSection && viewSettingsSection.style.display !== 'none' && typeof loadSettingsView === 'function') {
+        loadSettingsView(true).catch(() => null);
+      }
+      if (viewListSection && viewListSection.style.display !== 'none' && typeof loadShipmentCheckList === 'function') {
+        loadShipmentCheckList(1, true).catch(() => null);
+      }
+
+      isSwitchingBase = false;
+      hideBaseSwitchOverlay();
+      updateBaseChangeButtonState();
+
+      if (typeof showSubmitBanner === 'function') {
+        const effLabel = updatedCtx.baseCode
+          ? formatAreaBaseLabel(updatedCtx.areaName, updatedCtx.baseName || updatedCtx.baseCode, '所属未登録')
+          : '所属未設定';
+        showSubmitBanner(
+          'success',
+          updatedCtx.isTemporaryBase
+            ? `所属Baseを「${effLabel}」へ一時変更しました（本日中のみ有効）。`
+            : `所属Baseを本来の状態（${effLabel}）に戻しました。`
+        );
+      }
+      return true;
+    } catch (err) {
+      const errMsg = (err && err.message) || '所属Baseの切替中に通信エラーが発生しました。';
+      isSwitchingBase = false;
+      const retryOpts = Object.assign({}, options, { _originalPrevSnapshot: origPrev });
+      showBaseSwitchErrorOverlay(
+        errMsg,
+        () => { executeTemporaryBaseSwitch(targetBaseCode, retryOpts); },
+        () => { restorePreviousState(); }
+      );
+      return false;
+    }
+  }
+
+  function closeBaseSelectModal() {
+    if (!baseSelectModal) return;
+    baseSelectModal.classList.remove('open');
+    if (lastFocusedElementForBaseModal && typeof lastFocusedElementForBaseModal.focus === 'function') {
+      try { lastFocusedElementForBaseModal.focus(); } catch (e) {}
+    }
+    lastFocusedElementForBaseModal = null;
+  }
+
+  function renderBaseSelectList(query = '') {
+    if (!baseSelectList) return;
+    const bases = Array.isArray(cachedAvailableBases) ? cachedAvailableBases : [];
+    const normQuery = String(query || '').normalize('NFKC').trim().toLowerCase();
+    const filtered = normQuery
+      ? bases.filter(b => {
+        const name = String(b.baseName || '').normalize('NFKC').toLowerCase();
+        const code = String(b.baseCode || '').normalize('NFKC').toLowerCase();
+        const area = String(b.areaName || '').normalize('NFKC').toLowerCase();
+        return name.includes(normQuery) || code.includes(normQuery) || area.includes(normQuery);
+      })
+      : bases;
+
+    baseSelectList.innerHTML = '';
+    if (baseModalEmpty) {
+      baseModalEmpty.style.display = filtered.length === 0 ? 'block' : 'none';
+    }
+
+    const currentBaseCode = resolveEffectiveBaseCode();
+    const origBaseCode = String(
+      (currentAccessContext && currentAccessContext.originalBaseCode !== undefined
+        ? currentAccessContext.originalBaseCode
+        : (formState && formState.currentEmployee ? formState.currentEmployee.originalBaseCode : '')) || ''
+    ).trim();
+
+    filtered.forEach(base => {
+      const li = document.createElement('li');
+      const isSelected = Boolean(currentBaseCode && base.baseCode === currentBaseCode);
+      const isOriginal = Boolean(origBaseCode && base.baseCode === origBaseCode);
+      li.className = `base-list-item${isSelected ? ' is-selected' : ''}`;
+      li.setAttribute('role', 'button');
+      li.setAttribute('tabindex', '0');
+      li.dataset.baseCode = base.baseCode;
+
+      const labelText = formatAreaBaseLabel(base.areaName, base.baseName || base.baseCode, base.baseCode);
+      let badgesHtml = '';
+      if (isSelected) {
+        badgesHtml += '<span class="base-tag-selected">選択中</span>';
+      }
+      if (isOriginal) {
+        badgesHtml += '<span class="base-tag-original">本来の所属</span>';
+      }
+
+      li.innerHTML = `
+        <div class="base-list-item-main">
+          <span class="base-list-item-title">${escapeHtml(labelText)}</span>
+          <span class="base-list-item-code">Baseコード: ${escapeHtml(base.baseCode)}</span>
+        </div>
+        <div class="base-list-item-badges">${badgesHtml}</div>
+      `;
+
+      const handlePick = async () => {
+        if (base.baseCode === currentBaseCode) {
+          closeBaseSelectModal();
+          return;
+        }
+        const isRevertingToOriginal = Boolean(origBaseCode && base.baseCode === origBaseCode && currentAccessContext && currentAccessContext.isTemporaryBase);
+        if (hasBaseDependentSelectionsInForm()) {
+          const ok = await confirmTemporaryBaseChangeWithInput(labelText, isRevertingToOriginal);
+          if (!ok) return;
+        }
+        await executeTemporaryBaseSwitch(base.baseCode, { isRevert: false });
+      };
+
+      li.addEventListener('click', handlePick);
+      li.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          handlePick();
+        }
+      });
+      baseSelectList.appendChild(li);
+    });
+  }
+
+  async function loadBasesToModal(forceRefresh = false) {
+    const seq = ++baseModalLoadSeq;
+    if (baseModalError) baseModalError.style.display = 'none';
+    if (baseModalEmpty) baseModalEmpty.style.display = 'none';
+    if (baseSelectList) baseSelectList.innerHTML = '';
+
+    if (!forceRefresh && Array.isArray(cachedAvailableBases) && cachedAvailableBases.length > 0) {
+      if (baseModalLoading) baseModalLoading.style.display = 'none';
+      renderBaseSelectList(baseSearchInput ? baseSearchInput.value : '');
+      return;
+    }
+
+    if (baseModalLoading) baseModalLoading.style.display = 'flex';
+    try {
+      let bases = [];
+      if (authClient && typeof authClient.listBases === 'function') {
+        const res = await authClient.listBases();
+        bases = Array.isArray(res && res.bases) ? res.bases : [];
+      } else if (masterClient && typeof masterClient.getBases === 'function') {
+        bases = await masterClient.getBases();
+      }
+      if (seq !== baseModalLoadSeq) return;
+      cachedAvailableBases = bases;
+      if (baseModalLoading) baseModalLoading.style.display = 'none';
+      renderBaseSelectList(baseSearchInput ? baseSearchInput.value : '');
+    } catch (err) {
+      if (seq !== baseModalLoadSeq) return;
+      if (baseModalLoading) baseModalLoading.style.display = 'none';
+      if (baseModalError) baseModalError.style.display = 'flex';
+      if (baseModalErrorText) {
+        baseModalErrorText.textContent = (err && err.message) || 'Base一覧の取得に失敗しました。通信状況を確認して再試行してください。';
+      }
+    }
+  }
+
+  async function openBaseSelectModal() {
+    if (!baseSelectModal) return;
+    if (formState && (formState.editingMode === 'DRAFT' || formState.editingMode === 'EDIT_COMPLETED')) {
+      showSubmitBanner(
+        'warning',
+        '一時保存データの入力再開中または完了実績の編集中は、所属Baseを変更できません。「新規入力に戻る」を押してから変更してください。'
+      );
+      return;
+    }
+    if (!currentAccessContext || !currentAccessContext.empNo) return;
+
+    lastFocusedElementForBaseModal = document.activeElement;
+    if (baseSearchInput) baseSearchInput.value = '';
+
+    // Show revert button whenever temporary Base is active
+    if (btnRevertOriginalBase) {
+      const isTemp = Boolean(currentAccessContext && currentAccessContext.isTemporaryBase);
+      if (isTemp) {
+        const origCode = String(currentAccessContext.originalBaseCode || '').trim();
+        btnRevertOriginalBase.textContent = origCode ? '本来の所属Baseに戻す' : '未選択（本来の状態）に戻す';
+        btnRevertOriginalBase.style.display = '';
+      } else {
+        btnRevertOriginalBase.style.display = 'none';
+      }
+    }
+
+    baseSelectModal.classList.add('open');
+    await loadBasesToModal(false);
+    if (baseSearchInput) {
+      try { baseSearchInput.focus(); } catch (e) {}
+    }
+  }
+
+  async function checkTemporaryBaseDateExpiry(options = {}) {
+    if (isCheckingBaseExpiry || isSwitchingBase) return { expired: false };
+    const ctx = currentAccessContext;
+    if (!ctx || !ctx.isTemporaryBase || !ctx.temporaryBaseEffectiveDateJst) {
+      return { expired: false };
+    }
+    const todayJst = getCurrentJstDateStringClient();
+    if (todayJst === ctx.temporaryBaseEffectiveDateJst) {
+      return { expired: false };
+    }
+
+    isCheckingBaseExpiry = true;
+    try {
+      if (!authClient || typeof authClient.getAccessContext !== 'function') {
+        return { expired: false };
+      }
+      const freshCtx = await authClient.getAccessContext();
+      if (!freshCtx || !freshCtx.empNo) {
+        return { expired: false };
+      }
+
+      const hadInput = hasUnsavedRecordInput();
+      const prevBaseCode = resolveEffectiveBaseCode();
+      const newBaseCode = String(freshCtx.baseCode || '').trim();
+      const actuallyChanged = prevBaseCode !== newBaseCode || Boolean(ctx.isTemporaryBase) !== Boolean(freshCtx.isTemporaryBase);
+
+      if (actuallyChanged) {
+        clearBaseDependentCaches();
+        // Preserve form inputs (photos/PDF/errorDetails/loadingDate) while resetting Base-dependent staff selections
+        applyTemporaryBaseContextToForm(freshCtx);
+        await populateBaseStaffDropdowns(true).catch(() => null);
+
+        if (hadInput || options.fromSubmit) {
+          const restoredLabel = freshCtx.baseCode
+            ? formatAreaBaseLabel(freshCtx.areaName, freshCtx.baseName || freshCtx.baseCode, '所属未登録')
+            : '未選択（所属Base未設定）';
+          showSubmitBanner(
+            'warning',
+            `日付が変わったため、一時変更していた所属Baseは「${restoredLabel}」へ戻りました。入力中の内容（写真・明細等）は保持されています。所属Baseと担当者を確認してから保存してください。`
+          );
+          return { expired: true, blockedSubmit: true, context: freshCtx };
+        }
+        return { expired: true, blockedSubmit: false, context: freshCtx };
+      }
+      return { expired: false };
+    } catch (err) {
+      console.warn('Temporary base expiry check failed:', err);
+      if (options.fromSubmit) {
+        showSubmitBanner(
+          'warning',
+          '日付が変わったため一時変更中の所属Baseの有効期限を確認できませんでした。通信状況を確認のうえ、再試行してください。'
+        );
+        return { expired: true, blockedSubmit: true };
+      }
+      return { expired: false };
+    } finally {
+      isCheckingBaseExpiry = false;
+    }
+  }
+
+  if (btnChangeBase) {
+    btnChangeBase.addEventListener('click', () => {
+      openBaseSelectModal();
+    });
+  }
+  if (btnCloseBaseModal) {
+    btnCloseBaseModal.addEventListener('click', closeBaseSelectModal);
+  }
+  if (btnCloseBaseModalBottom) {
+    btnCloseBaseModalBottom.addEventListener('click', closeBaseSelectModal);
+  }
+  if (baseSelectModal) {
+    baseSelectModal.addEventListener('click', (e) => {
+      if (e.target === baseSelectModal) {
+        closeBaseSelectModal();
+      }
+    });
+  }
+  if (baseSearchInput) {
+    baseSearchInput.addEventListener('input', (e) => {
+      renderBaseSelectList(e.target.value);
+    });
+  }
+  if (btnRetryBaseList) {
+    btnRetryBaseList.addEventListener('click', () => {
+      loadBasesToModal(true);
+    });
+  }
+  if (btnRevertOriginalBase) {
+    btnRevertOriginalBase.addEventListener('click', async () => {
+      const origLabel = currentAccessContext && currentAccessContext.originalBaseCode
+        ? formatAreaBaseLabel(currentAccessContext.originalAreaName, currentAccessContext.originalBaseName || currentAccessContext.originalBaseCode, '本来の所属Base')
+        : '未選択（本来の状態）';
+      if (hasBaseDependentSelectionsInForm()) {
+        const ok = await confirmTemporaryBaseChangeWithInput(origLabel, true);
+        if (!ok) return;
+      }
+      await executeTemporaryBaseSwitch('', { isRevert: true });
+    });
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && baseSelectModal && baseSelectModal.classList.contains('open')) {
+      closeBaseSelectModal();
+    }
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      checkTemporaryBaseDateExpiry({ fromResume: true });
+    }
+  });
+  window.addEventListener('focus', () => {
+    checkTemporaryBaseDateExpiry({ fromResume: true });
+  });
+  window.addEventListener('pageshow', () => {
+    checkTemporaryBaseDateExpiry({ fromResume: true });
+  });
+
+  window.__TEMP_BASE_CONTROLLER__ = {
+    openBaseSelectModal,
+    closeBaseSelectModal,
+    executeTemporaryBaseSwitch,
+    checkTemporaryBaseDateExpiry,
+    getCurrentJstDateString: getCurrentJstDateStringClient
+  };
 
 
   // TASK-005 & Base-Scoped Dropdown Lift Operator UI Updater
@@ -1596,6 +2286,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (btnSubmitEl && !isSubmittingShipmentWithAttachments) {
         btnSubmitEl.textContent = '完了登録';
       }
+      updateBaseChangeButtonState();
       return;
     }
 
@@ -1652,6 +2343,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         btnSubmitEl.textContent = '変更を保存する';
       }
     }
+    updateBaseChangeButtonState();
   }
 
   function syncFormControlsFromState() {
@@ -3179,6 +3871,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         showSubmitBanner('warning', '現在保存処理中です。しばらくお待ちください。');
         return;
       }
+      // Guard against JST midnight rollover of temporary Base without discarding user input
+      const draftExpiryCheck = await checkTemporaryBaseDateExpiry({ fromSubmit: true });
+      if (draftExpiryCheck && draftExpiryCheck.blockedSubmit) {
+        return;
+      }
       if (submitResultBanner) submitResultBanner.style.display = 'none';
       clearSubmitResultActions();
       hideRevisionConflictBanner();
@@ -3239,6 +3936,12 @@ document.addEventListener('DOMContentLoaded', async () => {
           formState.setLoadingDate(txtLoadingDate.value);
         }
         const draftPayload = formState.getDraftSavePayload();
+        if (formState.editingMode === 'NEW') {
+          const effBaseForDraft = resolveEffectiveBaseCode();
+          if (effBaseForDraft) {
+            draftPayload.baseCode = effBaseForDraft;
+          }
+        }
         const submittedOpRef = (typeof client.getCurrentSubmissionId === 'function' && client.getCurrentSubmissionId()) || '';
         draftMutationCtx = {
           mode: 'SAVE_DRAFT',
@@ -3367,6 +4070,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         showSubmitBanner('warning', '現在保存処理中です。しばらくお待ちください。');
         return;
       }
+      // Guard against JST midnight rollover of temporary Base without discarding user input
+      const draftExpiryCheck = await checkTemporaryBaseDateExpiry({ fromSubmit: true });
+      if (draftExpiryCheck && draftExpiryCheck.blockedSubmit) {
+        return;
+      }
       if (submitResultBanner) submitResultBanner.style.display = 'none';
       clearSubmitResultActions();
       hideRevisionConflictBanner();
@@ -3450,6 +4158,12 @@ document.addEventListener('DOMContentLoaded', async () => {
           );
         }
         const payload = formState.getDraftPayload();
+        if (formState.editingMode === 'NEW') {
+          const effBaseForComplete = resolveEffectiveBaseCode();
+          if (effBaseForComplete) {
+            payload.baseCode = effBaseForComplete;
+          }
+        }
         const submittedOpRef = (typeof client.getCurrentSubmissionId === 'function' && client.getCurrentSubmissionId())
           || payload.clientSubmissionId
           || '';
@@ -4461,7 +5175,16 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     }
 
-    // Clear Base-scoped dropdown candidates & Settings UI
+    // Clear Base-scoped dropdown candidates & Settings UI & Temporary Base UI state
+    cachedAvailableBases = null;
+    baseModalLoadSeq += 1;
+    isSwitchingBase = false;
+    closeBaseSelectModal();
+    hideBaseSwitchOverlay();
+    if (baseDisplayCard) baseDisplayCard.classList.remove('is-temporary');
+    if (tempBaseNotice) tempBaseNotice.style.display = 'none';
+    if (tempBaseOriginalText) tempBaseOriginalText.textContent = '';
+    if (txtBaseArea) txtBaseArea.textContent = '---';
     clearBaseStaffDropdownsAndSettingsUI();
 
     // 2. Reset DOM form inputs and draft displays

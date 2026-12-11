@@ -13,7 +13,7 @@
   <meta name="apple-mobile-web-app-title" content="出荷積み間違い管理">
   <title>出荷積み間違い管理</title>
   <link rel="stylesheet" href="assets/css/tokens.css?v=20261109a">
-  <link rel="stylesheet" href="assets/css/components.css?v=20261120a">
+  <link rel="stylesheet" href="assets/css/components.css?v=20261210a">
 </head>
 <body>
   <!-- Startup-only loading overlay. Independent of save/edit operation loader. -->
@@ -128,8 +128,17 @@
           <label class="form-label">
             <span>所属 Base</span>
           </label>
-          <div class="info-display-box">
-            <span id="txtBaseArea" style="font-weight: bold; color: var(--color-primary);">---</span>
+          <div class="employee-display base-display-card" id="baseDisplayCard">
+            <div class="employee-info-main">
+              <span class="base-display-value" id="txtBaseArea">---</span>
+            </div>
+            <button type="button" class="btn btn-secondary btn-change-user" id="btnChangeBase" aria-label="所属Baseを変更">
+              変更
+            </button>
+          </div>
+          <div id="tempBaseNotice" class="temp-base-notice" style="display: none;" role="status" aria-live="polite">
+            <div class="temp-base-notice-title">一時変更中（本日中のみ有効）</div>
+            <div class="temp-base-notice-origin" id="tempBaseOriginalText"></div>
           </div>
         </div>
       </div>
@@ -879,6 +888,61 @@
 
   </main>
 
+  <!-- Base Selection Modal (Temporary Base Change) -->
+  <div class="modal-overlay" id="baseSelectModal" role="dialog" aria-modal="true" aria-labelledby="baseSelectModalTitle">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2 class="modal-title" id="baseSelectModalTitle">所属Baseを選択</h2>
+        <button type="button" class="modal-close-btn" id="btnCloseBaseModal" aria-label="閉じる" style="display:flex;align-items:center;justify-content:center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+      </div>
+      <div class="modal-body">
+        <div class="base-modal-notice" role="note">
+          所属Baseの変更は当日中のみ有効です。翌日になると本来の所属Baseに戻ります。
+        </div>
+        <div class="employee-search-box">
+          <input type="search" id="baseSearchInput" class="form-control" placeholder="Base名・Baseコード・Area名で絞り込み..." aria-label="所属Baseを検索">
+        </div>
+        <div id="baseModalLoading" class="base-modal-loading" role="status" style="display: none;">
+          <span class="inline-spinner" aria-hidden="true"></span>
+          <span>Base一覧を読み込み中...</span>
+        </div>
+        <div id="baseModalError" class="base-modal-error" role="alert" style="display: none;">
+          <span id="baseModalErrorText">Base一覧の取得に失敗しました。</span>
+          <button type="button" id="btnRetryBaseList" class="btn btn-secondary" style="min-height: 44px; font-weight: 600;">再試行</button>
+        </div>
+        <div id="baseModalEmpty" style="display: none; padding: 14px; color: var(--color-text-muted); font-size: 0.9rem; text-align: center;">
+          該当するBaseが見つかりません。
+        </div>
+        <ul class="employee-list" id="baseSelectList" aria-label="所属Base候補一覧">
+          <!-- Populated by JavaScript -->
+        </ul>
+      </div>
+      <div class="modal-footer">
+        <div class="base-modal-footer-actions">
+          <button type="button" class="btn btn-secondary" id="btnRevertOriginalBase" style="display: none; min-height: 46px; width: 100%; font-size: 0.95rem; font-weight: 600;">
+            本来の所属Baseに戻す
+          </button>
+          <button type="button" class="btn btn-secondary" id="btnCloseBaseModalBottom" style="min-height: 48px; width: 100%; font-size: 1rem; font-weight: 600;">
+            キャンセル
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Base Switch Blocking Overlay (Blur & Spinner with safe revert/retry on failure) -->
+  <div id="baseSwitchLoader" class="blocking-loader-overlay" role="status" aria-live="polite" style="display: none; z-index: 10200; -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); touch-action: none;">
+    <div class="blocking-loader-box">
+      <div id="baseSwitchSpinner" class="blocking-spinner" aria-hidden="true"></div>
+      <div id="baseSwitchLoaderTitle" class="blocking-text" style="font-weight: 700;">所属Baseを切り替えています...</div>
+      <div id="baseSwitchLoaderDetail" class="blocking-subtext">変更先の担当者名簿・協力会社を読み込んでいます。</div>
+      <div id="baseSwitchErrorActions" class="base-switch-error-actions" style="display: none;">
+        <button type="button" id="btnBaseSwitchRetry" class="btn btn-primary" style="min-height: 44px;">再試行</button>
+        <button type="button" id="btnBaseSwitchRevert" class="btn btn-secondary" style="min-height: 44px;">変更前に戻す</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Employee Selection Modal -->
   <div class="modal-overlay" id="employeeModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
     <div class="modal-content">
@@ -1119,12 +1183,12 @@
   <script src="js/material-combobox.js?v=20261120b"></script>
   <script src="js/password-kdf.js?v=20261113a"></script>
   <script src="js/session-client.js?v=20261109a"></script>
-  <script src="js/auth-client.js?v=20261113a"></script>
+  <script src="js/auth-client.js?v=20261210a"></script>
   <script src="js/authorization-client.js?v=20261109a"></script>
-  <script src="js/master-client.js?v=20261120b"></script>
+  <script src="js/master-client.js?v=20261210a"></script>
   <script src="js/shipment-cache.js?v=20261120b"></script>
   <script src="js/shipment-client.js?v=20261119b"></script>
-  <script src="js/shipment-check-form.js?v=20261119b"></script>
+  <script src="js/shipment-check-form.js?v=20261210a"></script>
   <script src="js/review.js?v=20261126a"></script>
   <script src="js/analytics.js?v=20261109a"></script>
   <script src="js/app.js?v=20261210a"></script>

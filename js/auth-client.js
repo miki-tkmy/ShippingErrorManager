@@ -321,11 +321,81 @@
         });
     }
 
+    /**
+     * Lists active valid Bases from the server for Temporary Base selection.
+     *
+     * @param {string} [token] Optional explicit token
+     * @return {Promise<Object>} { bases: Array<{baseCode, baseName, areaName}>, serverJstDate }
+     */
+    function listBases(token) {
+      var activeToken = token || sess.getToken();
+      if (!activeToken) {
+        return Promise.reject(new Error('AUTHENTICATION_REQUIRED'));
+      }
+      return rpcClient.call('base.list', { sessionToken: activeToken })
+        .then(function (res) {
+          return _unwrapPayload(res);
+        });
+    }
+
+    /**
+     * Sets a server-authoritative temporary working Base valid for the current JST calendar day.
+     *
+     * @param {string} baseCode Target valid BaseCode
+     * @param {string} [token] Optional explicit token
+     * @return {Promise<Object>} { changed, reverted, context, effectiveDateJst, expiresAt, ... }
+     */
+    function setTemporaryBase(baseCode, token) {
+      var activeToken = token || sess.getToken();
+      if (!activeToken) {
+        return Promise.reject(new Error('AUTHENTICATION_REQUIRED'));
+      }
+      var cleanBase = String(baseCode || '').trim();
+      if (!cleanBase) {
+        return Promise.reject(new Error('変更先の所属Baseを指定してください。'));
+      }
+      return rpcClient.call('authz.setTemporaryBase', {
+        sessionToken: activeToken,
+        baseCode: cleanBase
+      }).then(function (res) {
+        var data = _unwrapPayload(res);
+        if (data && data.context && data.context.empNo) {
+          _lastAuthenticatedEmpNo = String(data.context.empNo).trim();
+        }
+        return data;
+      });
+    }
+
+    /**
+     * Clears any active temporary working Base and reverts to master original Base.
+     *
+     * @param {string} [token] Optional explicit token
+     * @return {Promise<Object>} { changed, reverted, context, ... }
+     */
+    function clearTemporaryBase(token) {
+      var activeToken = token || sess.getToken();
+      if (!activeToken) {
+        return Promise.reject(new Error('AUTHENTICATION_REQUIRED'));
+      }
+      return rpcClient.call('authz.clearTemporaryBase', {
+        sessionToken: activeToken
+      }).then(function (res) {
+        var data = _unwrapPayload(res);
+        if (data && data.context && data.context.empNo) {
+          _lastAuthenticatedEmpNo = String(data.context.empNo).trim();
+        }
+        return data;
+      });
+    }
+
     return {
       getKdfParams: getKdfParams,
       login: login,
       simpleLogin: simpleLogin,
       getAccessContext: getAccessContext,
+      listBases: listBases,
+      setTemporaryBase: setTemporaryBase,
+      clearTemporaryBase: clearTemporaryBase,
       validateSession: validateSession,
       changePassword: changePassword,
       logout: logout,
